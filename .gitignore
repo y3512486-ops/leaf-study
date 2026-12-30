@@ -1,0 +1,11 @@
+private/
+*.leaf
+*.pdf
+*.docx
+*.pptx
+*.sqlite*
+.env*
+*.html
+!index.html
+*.zip
+!vendor/cmaps.zip
