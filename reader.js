@@ -56,7 +56,7 @@ const reader=(()=>{
     const t=raw.trim().replace(/\u200b/g,'');if(!t&&!code&&!fenced){gaps++;continue}const loc=/^(第|幻灯片)/.test(ref)?ref:`行 ${n+1}`;
     if(!code&&!fenced&&t.length<75){if((chapters.test(t)&&!t.includes('。'))||(ref==='正文'&&gaps>=2&&/^[\u4e00-\u9fff]{3,14}$/.test(t))){flush();ch=t.replace(/^#+\s*/,'');title='';head=false;gaps=0;continue}
      if((section.test(t)&&!/[。；]/.test(t))||(slide&&head&&t.length<36&&!t.includes('：')&&text.trim()!==t)){
-      if(lines.length)flush();else if(title&&title!==t){title=title+' / '+t;head=false;gaps=0;continue}
+      if(lines.length)flush();else if(title&&title!==t&&!ref.startsWith('第')){title=title+' / '+t;head=false;gaps=0;continue}
       title=t.replace(/^#+\s*/,'');head=false;gaps=0;continue}}
     head=false;gaps=0;if((size>980||lines.length>=(code?40:18))&&!fenced){flush();title=(title||ch).split(' · 续')[0]+' · 续'+(items.length+1)}
     if(t.startsWith('```'))fenced=!fenced;lines.push(code||fenced?raw:t);refs.push(loc);size+=raw.length
@@ -65,6 +65,65 @@ const reader=(()=>{
   }
   flush();if(!lines.length&&title&&!items.length){lines=[title];refs=['正文'];flush()}if(!items.length&&pages.some(x=>x[1].trim())){lines=[title||ch];refs=['正文'];flush()}
   if(!items.length)throw Error('未读到文字，扫描件请先做 OCR。');if(empty.length)warn.push('未读到文字：'+empty.slice(0,12).join('、')+(empty.length>12?'等':''));return items
+ }
+ // PDF lines are visual wraps, not necessarily paragraphs. Keep source page references.
+ function cleanSlides(pages){
+  const heading=/^第\s*[一二三四五六七八九十百\d]+\s*[章节篇讲]/;
+  const numbered=/^\d+(?:\.\d+)+\s+\S/;
+  const glyph=/^[\s\uE000-\uF8FF□◻▪■●○◆▶►•·]+/;
+  const compact=t=>t.replace(/\s+/g,'');
+  const sections=[];
+  const normalized=pages.map(([ref,text],page)=>{
+   const lines=text.trim().split(/\r?\n/);const out=[];let inOutline=false;
+   for(const [i,line] of lines.entries()){
+    const line0=line.trim();const s=line0.replace(glyph,'').replace(/[\uE000-\uF8FF\u200b]/g,'').trim();
+    if(!s||/^[？?]$/.test(s))continue;
+    if((i<3||i===lines.length-1)&&lines.length>2&&(s===String(page+1)||/^20\d\d[/-]\d{1,2}[/-]\d{1,2}$/.test(s)))continue;
+    if(/^(?:本章)?(?:提纲|目录|内容提要|目\s+录)$/.test(s)){inOutline=true;continue}
+    const bullet=glyph.test(line0);const prev=out.at(-1);
+    if(inOutline&&heading.test(s)&&bullet)continue;
+    if(inOutline&&heading.test(s)&&!bullet)inOutline=false;
+    if(inOutline&&s.length<=10&&!bullet&&!heading.test(s)&&!/[。；：]/.test(s))continue;
+    if(inOutline)inOutline=false;
+    if(prev&&!bullet&&!heading.test(s)&&!section.test(s)&&!numbered.test(s)&&!/^([A-Z]:|案例|例题|思考|[（(]\d+[)）])/.test(s)&&!/[。；！？：:;!?)）]$/.test(prev)&&!/^\d+(?:\.\d+)?$/.test(s)){
+     const shortTail=/^[\u4e00-\u9fff]{1,5}$/.test(s);
+     if((heading.test(prev)&&shortTail&&prev.length>6)||(!heading.test(prev)&&!numbered.test(prev)&&prev.length>10&&(/^[，。、；）]/.test(s)||shortTail||prev.length>=16))){out[out.length-1]+=s;continue}
+    }
+    out.push(s)
+   }
+   for(const s of out)if(heading.test(s)&&s.length<65)sections.push(s);
+   // Some handouts put the entire outline in a single slide. Ignore runs of
+   // three or more headings only when real body text follows on this page.
+   const grouped=[];
+   for(let i=0;i<out.length;){
+    const isHeading=t=>t.length<62&&!/[；。？！]/.test(t)&&(heading.test(t)||numbered.test(t));
+    if(!isHeading(out[i])){grouped.push(out[i++]);continue}
+    let j=i+1;while(j<out.length&&isHeading(out[j]))j++;
+    if(j-i<3||j===out.length)grouped.push(...out.slice(i,j));
+    else if(chapters.test(out[i]))grouped.push(out[i]);
+    i=j;
+   }
+   return [ref,grouped];
+  });
+  return normalized.map(([ref,lines])=>[ref,lines.map((t,i)=>{
+   if(heading.test(t)&&t.length>6){const longer=sections.find(h=>compact(h).startsWith(compact(t))&&compact(h).length>compact(t).length&&compact(h).length<=compact(t).length+7);if(longer&&lines[i+1]&&compact(t+lines[i+1])===compact(longer)){lines[i+1]='';return longer}}
+   return t
+  }).join('\n')]);
+ }
+ function skipOutlines(items){
+  const useful=items.filter(x=>{
+   const text=x.body.trim();if(/^(?:\d{1,3}|thank\s*you[!！]?|感谢观看|目录|提纲)$/i.test(text))return false;
+   const lines=text.split('\n').filter(Boolean);
+   const numbered=lines.filter(l=>/^(?:\d+(?:\.\d+)+\s+|第[一二三四五六七八九十\d]+节)/.test(l));
+   return !(numbered.length>=2&&numbered.length/lines.length>=.6&&text.length<240&&!/[。；]/.test(text));
+  });
+  if(!useful.length)return items;
+  const first=useful.findIndex(x=>x.body.length>35&&!/^(目录|提纲|版权|封面|参考书|教学大纲|课程安排|案例研讨)/.test(x.title)&&!/(出版社|编著|本章重点|教学大纲)/.test(x.body.slice(0,190)));
+  if(first>0&&first<6&&useful.slice(0,first).every(x=>x.body.length<35||/出版社|编著|本章重点|目录|提纲|课程安排/.test(x.body))){
+   // Keep cover cases as a separate reading instead of silently discarding them.
+   const front=useful.splice(0,first);useful.splice(1,0,...front);
+  }
+  return useful
  }
  async function parseFile(file,buf,fid){
   const ext=file.name.split('.').pop().toLowerCase(),warn=[];let pages,code=false;
@@ -76,7 +135,8 @@ const reader=(()=>{
    if(txt.includes('\u0000'))throw Error('请另存为 UTF-8 文本');pages=[['全文',txt]]
   }else throw Error('请使用 PDF、DOCX、PPTX 或纯文本；旧版 DOC、PPT 请先另存为新版。');
   if(pages.reduce((s,x)=>s+x[1].length,0)>2000000)throw Error('文字超过 200 万字，请分册');
-  return {items:split(pages,file.name,fid,code,warn),info:{id:fid,name:file.name,warnings:warn,units:pages.length}}
+  const items=split(ext==='pdf'?cleanSlides(pages):pages,file.name,fid,code,warn);
+  return {items:ext==='pdf'?skipOutlines(items):items,info:{id:fid,name:file.name,warnings:warn,units:pages.length}}
  }
  return {parseFile,unpack};
 })();
