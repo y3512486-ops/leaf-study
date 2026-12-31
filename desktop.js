@@ -32,7 +32,11 @@ function download(blob,name){const a=document.createElement('a');a.href=URL.crea
 function material(){const x=cur();if(book.images[x.file])return showPage(x.file,x.pages[0]||1);
  const text=book.items.filter(y=>y.file===x.file).map(y=>`<article class="note"><h3>${esc(y.title)}</h3><div class="words">${esc(y.body)}</div></article>`).join('');
  layout('material',`<h2>${esc(book.files[x.file].name)}</h2>${book.files[x.file].raw?btn('file:'+x.file,'原件'):''}${text}`,'learn','返回')}
-function flashCard(c){layout('question',`<div class="row">${tag('自测')}<small>${q+1} / ${quiz.length}</small></div><div class="question">${esc(c.prompt)}</div><textarea aria-label="答案" placeholder="答案"></textarea><div class="space" id="flip">${btn('flip','查看答案','btn full')}</div>`,prior,'返回')}
+function flashCard(c){
+ layout('question',`<div class="row">${tag('自测')}<small>${q+1} / ${quiz.length}</small></div><div class="question">${esc(c.prompt)}</div><textarea aria-label="答案" placeholder="答案"></textarea><div class="space" id="flip">${btn('flip','查看答案','btn full')}</div>`,prior,'返回')
+ const flip=$('#flip');if(!flip)return;const answer=c.answer;
+ flip.querySelector('[data-a="flip"]').onclick=()=>{flip.innerHTML=`<div class="answer">${esc(answer)}</div><div class="actions equal">${btn('bad','加入错题','sub')}${btn('good','记住了','btn')}</div>`}
+}
 function help(){modal('帮助',`<p class="space">一次选择一门课的资料，也可直接选 ZIP。已有课程从「更多」添加资料。</p><p>支持 PDF、DOCX、PPTX、文本、代码和一页课堂定稿 HTML。普通课件按文字规则整理，扫描件需先做 OCR；已编写的讲解请导入课程 HTML。</p><p>资料仅保存在这个浏览器。换设备前，点「更多 → 导出课程」，用新设备导入 .leaf 文件。</p>`)}
 async function act(action){const [a,p]=action.split(':');if(dlg.open&&['slides','notes','review','star','print'].includes(a))dlg.close();switch(a){
  case 'home':return home();case 'open':return openBook(homeList[+p].id);case 'more':more();break;case 'close':if(!uploading)dlg.close();break;case 'help':help();break;
